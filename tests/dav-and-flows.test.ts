@@ -267,9 +267,19 @@ describe("End-to-end iCloud Calendar flows", () => {
     expect(calendars[0]?.color).toBe("#83D754");
     expect(requests.some((r) => r.url.startsWith("https://p42-caldav.icloud.com/"))).toBe(true);
 
+    const allListed = await getEvents(client, { from: "2026-12-01", to: "2026-12-31" });
+    expect(allListed).toHaveLength(1);
+
     const listed = await getEvents(client, { from: "2026-12-01", to: "2026-12-31", calendarId: "Nico", query: "shenzhen" });
     expect(listed).toHaveLength(1);
     expect(listed[0]?.summary).toBe("Shenzhen Trip");
+
+    const byHref = await getEvents(client, {
+      from: "2026-12-01",
+      to: "2026-12-31",
+      calendarId: "https://p42-caldav.icloud.com/100/calendars/nico/",
+    });
+    expect(byHref).toHaveLength(1);
 
     await expect(getEvents(client, { from: "2026-12-31", to: "2026-12-01" })).rejects.toThrow("must not be after");
     await expect(getEvents(client, { from: "2026-12-01", to: "2026-12-31", calendarId: "Missing" })).rejects.toThrow("not found");
