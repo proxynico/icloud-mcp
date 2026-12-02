@@ -1,0 +1,23 @@
+{
+  "name": "icloud-mcp",
+  "version": "0.1.0",
+  "description": "Executor app for iCloud Calendar (CalDAV) and Contacts (CardDAV)",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "check": "bun run typecheck && bun run test",
+    "typecheck": "bunx tsc --noEmit",
+    "test": "bun test --bail --coverage"
+  },
+  "dependencies": {
+    "apps": "0.0.1-beta.148"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "latest"
+  }
+}
