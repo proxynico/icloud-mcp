@@ -43,6 +43,7 @@ function createFakeIcloudClient(options: { forceMultigetFallback?: boolean } = {
       "DTEND;VALUE=DATE:20261207",
       "SUMMARY:Shenzhen Trip",
       "LOCATION:Shenzhen",
+      "ATTENDEE;CN=\"Priya\":mailto:priya@example.com",
       "END:VEVENT",
       "END:VCALENDAR",
     ].join("\r\n"),
@@ -117,6 +118,7 @@ function createFakeIcloudClient(options: { forceMultigetFallback?: boolean } = {
         `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:a="http://apple.com/ns/ical/">
           <d:response><d:href>/100/calendars/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
           <d:response><d:href>/100/calendars/nico/</d:href><d:propstat><d:prop><d:displayname>Nico</d:displayname><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><c:supported-calendar-component-set><c:comp name="VEVENT"/></c:supported-calendar-component-set><a:calendar-color>#83D754</a:calendar-color></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+          <d:response><d:href>/100/calendars/mw/</d:href><d:propstat><d:prop><d:displayname>MW.</d:displayname><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><c:supported-calendar-component-set><c:comp name="VEVENT"/></c:supported-calendar-component-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
           <d:response><d:href>/100/calendars/tasks/</d:href><d:propstat><d:prop><d:displayname>Reminders</d:displayname><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><c:supported-calendar-component-set><c:comp name="VTODO"/></c:supported-calendar-component-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
           <d:response><d:href>/100/calendars/inbox/</d:href><d:propstat><d:prop><d:displayname>Inbox</d:displayname><d:resourcetype><d:collection/><c:calendar/><c:schedule-inbox/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
         </d:multistatus>`,
@@ -124,6 +126,17 @@ function createFakeIcloudClient(options: { forceMultigetFallback?: boolean } = {
     }
 
     // CalDAV REPORT
+    if (parsed.hostname === "p42-caldav.icloud.com" && method === "REPORT" && parsed.pathname === "/100/calendars/mw/") {
+      return makeResponse(207, `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>/100/calendars/mw/EVT-MW.ics</d:href><d:propstat><d:prop><d:getetag>"mw-1"</d:getetag><c:calendar-data><![CDATA[BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:EVT-MW
+DTSTART;VALUE=DATE:20261204
+DTEND;VALUE=DATE:20261205
+SUMMARY:Dinner
+END:VEVENT
+END:VCALENDAR]]></c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`);
+    }
     if (parsed.hostname === "p42-caldav.icloud.com" && method === "REPORT" && parsed.pathname === "/100/calendars/nico/") {
       const uidMatch = /<c:text-match[^>]*>([^<]+)<\/c:text-match>/.exec(body);
       const rows: string[] = [];
@@ -262,13 +275,16 @@ describe("End-to-end iCloud Calendar flows", () => {
     const { client, requests } = createFakeIcloudClient();
 
     const calendars = await listCalendars(client);
-    expect(calendars).toHaveLength(1);
-    expect(calendars[0]?.name).toBe("Nico");
-    expect(calendars[0]?.color).toBe("#83D754");
+    expect(calendars).toHaveLength(2);
+    expect(calendars[0]?.name).toBe("MW.");
+    expect(calendars[1]?.name).toBe("Nico");
+    expect(calendars[1]?.color).toBe("#83D754");
     expect(requests.some((r) => r.url.startsWith("https://p42-caldav.icloud.com/"))).toBe(true);
 
     const allListed = await getEvents(client, { from: "2026-12-01", to: "2026-12-31" });
-    expect(allListed).toHaveLength(1);
+    expect(allListed).toHaveLength(2);
+    expect(allListed[0]?.summary).toBe("Dinner");
+    expect(allListed[1]?.summary).toBe("Shenzhen Trip");
 
     const listed = await getEvents(client, { from: "2026-12-01", to: "2026-12-31", calendarId: "Nico", query: "shenzhen" });
     expect(listed).toHaveLength(1);
