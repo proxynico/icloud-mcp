@@ -233,8 +233,8 @@ describe("vCard parser, builder, patcher, and contact search", () => {
     expect(patched).toContain("EMAIL;TYPE=INTERNET,WORK:m.adler@msc.example");
 
     // Build company-only contact and reject empty contact
-    const companyCard = buildVcard({ uid: "CO-1", organization: "LP Global", phones: [{ label: "work", value: "+852 5550 1111" }] });
-    expect(companyCard).toContain("FN:LP Global");
+    const companyCard = buildVcard({ uid: "CO-1", organization: "Harbourline Freight", phones: [{ label: "work", value: "+852 5550 1111" }] });
+    expect(companyCard).toContain("FN:Harbourline Freight");
     expect(() => buildVcard({ uid: "BAD" })).toThrow();
   });
 });
