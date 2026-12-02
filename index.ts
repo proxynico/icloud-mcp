@@ -31,10 +31,8 @@ import {
   getContact,
   listContacts,
   updateContact,
-  type CreateContactInput,
 } from "./src/contacts.ts";
 import { CALDAV_ROOT, DavHttpError, discoverHomeSetUrl, type DavClientOptions } from "./src/dav.ts";
-import type { LabeledValue } from "./src/vcard.ts";
 
 const CALDAV_NS = "urn:ietf:params:xml:ns:caldav";
 
@@ -98,44 +96,30 @@ function toDavClient(ctx: AppQueryContext | AppMutationContext): DavClientOption
   };
 }
 
-function toLabeledValues(
-  items: readonly { readonly label?: string | undefined; readonly value: string }[] | undefined,
-): readonly LabeledValue[] | undefined {
-  if (items === undefined) return undefined;
-  return items.map((item) => (item.label !== undefined ? { label: item.label, value: item.value } : { value: item.value }));
-}
-
-function toContactFields(input: {
-  readonly givenName?: string | undefined;
-  readonly familyName?: string | undefined;
-  readonly organization?: string | undefined;
-  readonly jobTitle?: string | undefined;
-  readonly birthday?: string | undefined;
-  readonly note?: string | undefined;
-  readonly phones?: readonly { readonly label?: string | undefined; readonly value: string }[] | undefined;
-  readonly emails?: readonly { readonly label?: string | undefined; readonly value: string }[] | undefined;
-  readonly urls?: readonly { readonly label?: string | undefined; readonly value: string }[] | undefined;
-}): CreateContactInput {
-  const phones = toLabeledValues(input.phones);
-  const emails = toLabeledValues(input.emails);
-  const urls = toLabeledValues(input.urls);
-  return {
-    ...(input.givenName !== undefined ? { givenName: input.givenName } : {}),
-    ...(input.familyName !== undefined ? { familyName: input.familyName } : {}),
-    ...(input.organization !== undefined ? { organization: input.organization } : {}),
-    ...(input.jobTitle !== undefined ? { jobTitle: input.jobTitle } : {}),
-    ...(input.birthday !== undefined ? { birthday: input.birthday } : {}),
-    ...(input.note !== undefined ? { note: input.note } : {}),
-    ...(phones !== undefined ? { phones } : {}),
-    ...(emails !== undefined ? { emails } : {}),
-    ...(urls !== undefined ? { urls } : {}),
-  };
-}
-
 const LabeledValueInput = object({
   label: string({ description: "Label such as mobile, work, or home." }).optional(),
   value: string({ minLength: 1, description: "Phone number, email address, or URL." }),
 });
+
+const contactFieldSchemas = {
+  givenName: string({ description: "First name." }).optional(),
+  familyName: string({ description: "Last name." }).optional(),
+  organization: string({ description: "Company or organization name (empty string clears on update)." }).optional(),
+  jobTitle: string({ description: "Job title (empty string clears on update)." }).optional(),
+  birthday: string({ description: "Birthday as YYYY-MM-DD (empty string clears on update)." }).optional(),
+  note: string({ description: "Notes (empty string clears on update)." }).optional(),
+  phones: array(LabeledValueInput).optional(),
+  emails: array(LabeledValueInput).optional(),
+  urls: array(LabeledValueInput).optional(),
+};
+
+const eventOptionalFieldSchemas = {
+  end: string({ description: "End date (exclusive YYYY-MM-DD for all-day) or ISO-8601 timestamp." }).optional(),
+  timeZone: string({ description: "Optional IANA time zone for floating start/end, e.g. Asia/Hong_Kong." }).optional(),
+  location: string({ description: "Event location (empty string clears on update)." }).optional(),
+  description: string({ description: "Event notes or agenda (empty string clears on update)." }).optional(),
+  url: string({ description: "Optional meeting or reference URL (empty string clears on update)." }).optional(),
+};
 
 const calendarRouter = router<AppQueryContext, AppMutationContext>(
   {
@@ -156,14 +140,7 @@ const calendarRouter = router<AppQueryContext, AppMutationContext>(
           query: string({ description: "Optional text filter matched against title, location, notes, and attendees." }).optional(),
         }),
       },
-      async (ctx, input) => ({
-        events: await getEvents(toDavClient(ctx), {
-          from: input.from,
-          to: input.to,
-          ...(input.calendarId !== undefined ? { calendarId: input.calendarId } : {}),
-          ...(input.query !== undefined ? { query: input.query } : {}),
-        }),
-      }),
+      async (ctx, input) => ({ events: await getEvents(toDavClient(ctx), input) }),
     ),
     getEvent: query(
       {
@@ -183,26 +160,11 @@ const calendarRouter = router<AppQueryContext, AppMutationContext>(
           calendarId: string({ minLength: 1, description: "Target calendar ID or display name." }),
           summary: string({ minLength: 1, description: "Event title." }),
           start: string({ minLength: 1, description: "Start date (YYYY-MM-DD for all-day) or ISO-8601 timestamp." }),
-          end: string({ description: "End date (exclusive YYYY-MM-DD for all-day) or ISO-8601 timestamp." }).optional(),
           allDay: boolean({ description: "True for an all-day event." }).default(false),
-          timeZone: string({ description: "Optional IANA time zone when start/end omit an offset, e.g. Asia/Hong_Kong." }).optional(),
-          location: string({ description: "Event location." }).optional(),
-          description: string({ description: "Event notes or agenda." }).optional(),
-          url: string({ description: "Optional meeting or reference URL." }).optional(),
+          ...eventOptionalFieldSchemas,
         }),
       },
-      async (ctx, input) =>
-        createEvent(toDavClient(ctx), {
-          calendarId: input.calendarId,
-          summary: input.summary,
-          start: input.start,
-          allDay: input.allDay,
-          ...(input.end !== undefined ? { end: input.end } : {}),
-          ...(input.timeZone !== undefined ? { timeZone: input.timeZone } : {}),
-          ...(input.location !== undefined ? { location: input.location } : {}),
-          ...(input.description !== undefined ? { description: input.description } : {}),
-          ...(input.url !== undefined ? { url: input.url } : {}),
-        }),
+      async (ctx, input) => createEvent(toDavClient(ctx), input),
     ),
     updateEvent: mutation(
       {
@@ -213,29 +175,12 @@ const calendarRouter = router<AppQueryContext, AppMutationContext>(
           uid: string({ minLength: 1, description: "Event UID to update." }),
           summary: string({ description: "New title." }).optional(),
           start: string({ description: "New start date or ISO-8601 timestamp." }).optional(),
-          end: string({ description: "New end date or ISO-8601 timestamp." }).optional(),
           allDay: boolean({ description: "Switch between all-day and timed." }).optional(),
-          timeZone: string({ description: "Optional IANA time zone for floating start/end." }).optional(),
-          location: string({ description: "New location (empty string clears)." }).optional(),
-          description: string({ description: "New notes (empty string clears)." }).optional(),
           status: string({ description: "Event status: CONFIRMED, TENTATIVE, or CANCELLED." }).optional(),
-          url: string({ description: "New URL (empty string clears)." }).optional(),
+          ...eventOptionalFieldSchemas,
         }),
       },
-      async (ctx, input) =>
-        updateEvent(toDavClient(ctx), {
-          calendarId: input.calendarId,
-          uid: input.uid,
-          ...(input.summary !== undefined ? { summary: input.summary } : {}),
-          ...(input.start !== undefined ? { start: input.start } : {}),
-          ...(input.end !== undefined ? { end: input.end } : {}),
-          ...(input.allDay !== undefined ? { allDay: input.allDay } : {}),
-          ...(input.timeZone !== undefined ? { timeZone: input.timeZone } : {}),
-          ...(input.location !== undefined ? { location: input.location } : {}),
-          ...(input.description !== undefined ? { description: input.description } : {}),
-          ...(input.status !== undefined ? { status: input.status } : {}),
-          ...(input.url !== undefined ? { url: input.url } : {}),
-        }),
+      async (ctx, input) => updateEvent(toDavClient(ctx), input),
     ),
     deleteEvent: mutation(
       {
@@ -267,12 +212,7 @@ const contactsRouter = router<AppQueryContext, AppMutationContext>(
           offset: number({ description: "Pagination offset (default 0)." }).optional(),
         }),
       },
-      async (ctx, input) =>
-        listContacts(toDavClient(ctx), {
-          ...(input.query !== undefined ? { query: input.query } : {}),
-          ...(input.limit !== undefined ? { limit: input.limit } : {}),
-          ...(input.offset !== undefined ? { offset: input.offset } : {}),
-        }),
+      async (ctx, input) => listContacts(toDavClient(ctx), input),
     ),
     get: query(
       {
@@ -287,19 +227,9 @@ const contactsRouter = router<AppQueryContext, AppMutationContext>(
       {
         description: "Create a new contact in iCloud Contacts.",
         approval: always(),
-        input: object({
-          givenName: string({ description: "First name." }).optional(),
-          familyName: string({ description: "Last name." }).optional(),
-          organization: string({ description: "Company or organization name." }).optional(),
-          jobTitle: string({ description: "Job title." }).optional(),
-          birthday: string({ description: "Birthday as YYYY-MM-DD." }).optional(),
-          note: string({ description: "Notes." }).optional(),
-          phones: array(LabeledValueInput).optional(),
-          emails: array(LabeledValueInput).optional(),
-          urls: array(LabeledValueInput).optional(),
-        }),
+        input: object(contactFieldSchemas),
       },
-      async (ctx, input) => createContact(toDavClient(ctx), toContactFields(input)),
+      async (ctx, input) => createContact(toDavClient(ctx), input),
     ),
     update: mutation(
       {
@@ -307,18 +237,10 @@ const contactsRouter = router<AppQueryContext, AppMutationContext>(
         approval: always(),
         input: object({
           id: string({ minLength: 1, description: "Contact UID to update." }),
-          givenName: string({ description: "New first name." }).optional(),
-          familyName: string({ description: "New last name." }).optional(),
-          organization: string({ description: "New company (empty string clears)." }).optional(),
-          jobTitle: string({ description: "New job title (empty string clears)." }).optional(),
-          birthday: string({ description: "New birthday YYYY-MM-DD (empty string clears)." }).optional(),
-          note: string({ description: "New note (empty string clears)." }).optional(),
-          phones: array(LabeledValueInput).optional(),
-          emails: array(LabeledValueInput).optional(),
-          urls: array(LabeledValueInput).optional(),
+          ...contactFieldSchemas,
         }),
       },
-      async (ctx, input) => updateContact(toDavClient(ctx), { id: input.id, ...toContactFields(input) }),
+      async (ctx, input) => updateContact(toDavClient(ctx), input),
     ),
     delete: mutation(
       {

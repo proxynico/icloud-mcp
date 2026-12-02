@@ -1,11 +1,12 @@
 import {
   CALDAV_ROOT,
   DavHttpError,
-  davPropfind,
-  davReport,
   davRequest,
+  davXml,
   discoverHomeSetUrl,
   formatIfMatch,
+  lastPathSegment,
+  normalizeCollectionUrl,
   resolveDavUrl,
   type DavClientOptions,
 } from "./dav.ts";
@@ -15,6 +16,7 @@ import {
   patchIcsEvent,
   toCalDavUtcRangeStamp,
   type CalendarEvent,
+  type PatchIcsEventInput,
 } from "./ics.ts";
 import { escapeXml, findChild, findChildren, findProp, findPropText } from "./xml.ts";
 
@@ -41,19 +43,9 @@ const LIST_CALENDARS_PROPFIND = `<?xml version="1.0" encoding="utf-8"?>
   </d:prop>
 </d:propfind>`;
 
-function lastPathSegment(urlOrPath: string): string {
-  const clean = urlOrPath.replace(/\/+$/, "");
-  const idx = clean.lastIndexOf("/");
-  return idx === -1 ? clean : clean.slice(idx + 1);
-}
-
-function normalizeCollectionUrl(url: string): string {
-  return url.endsWith("/") ? url : `${url}/`;
-}
-
 export async function listCalendars(client: DavClientOptions): Promise<readonly CalendarInfo[]> {
   const { homeSetUrl } = await discoverHomeSetUrl(client, CALDAV_ROOT, "calendar-home-set", CALDAV_NS);
-  const { baseUrl, responses } = await davPropfind(client, homeSetUrl, "1", LIST_CALENDARS_PROPFIND);
+  const { baseUrl, responses } = await davXml(client, "PROPFIND", homeSetUrl, "1", LIST_CALENDARS_PROPFIND);
 
   const calendars: CalendarInfo[] = [];
   for (const resp of responses) {
@@ -88,38 +80,25 @@ export async function listCalendars(client: DavClientOptions): Promise<readonly 
   return calendars.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export function matchCalendar(calendars: readonly CalendarInfo[], selector: string): CalendarInfo | undefined {
+async function requireCalendar(client: DavClientOptions, selector: string): Promise<CalendarInfo> {
+  const calendars = await listCalendars(client);
   const target = selector.trim().toLowerCase();
-  return (
+  const matched =
     calendars.find((c) => c.id.toLowerCase() === target) ??
     calendars.find((c) => c.name.toLowerCase() === target) ??
-    calendars.find((c) => c.href.toLowerCase() === target)
-  );
+    calendars.find((c) => c.href.toLowerCase() === target);
+  if (!matched) {
+    const names = calendars.map((c) => `${c.name} (${c.id})`).join(", ");
+    throw new Error(`Calendar "${selector}" not found. Available: ${names}`);
+  }
+  return matched;
 }
 
 export interface GetEventsInput {
   readonly from: string;
   readonly to: string;
-  readonly calendarId?: string;
-  readonly query?: string;
-}
-
-function buildCalendarQueryXml(startStamp: string, endStamp: string, expand: boolean): string {
-  const expandTag = expand ? `<c:expand start="${startStamp}" end="${endStamp}"/>` : "";
-  return `<?xml version="1.0" encoding="utf-8"?>
-<c:calendar-query xmlns:d="DAV:" xmlns:c="${CALDAV_NS}">
-  <d:prop>
-    <d:getetag/>
-    <c:calendar-data>${expandTag}</c:calendar-data>
-  </d:prop>
-  <c:filter>
-    <c:comp-filter name="VCALENDAR">
-      <c:comp-filter name="VEVENT">
-        <c:time-range start="${startStamp}" end="${endStamp}"/>
-      </c:comp-filter>
-    </c:comp-filter>
-  </c:filter>
-</c:calendar-query>`;
+  readonly calendarId?: string | undefined;
+  readonly query?: string | undefined;
 }
 
 function eventMatchesQuery(event: CalendarEvent, query: string): boolean {
@@ -148,21 +127,29 @@ export async function getEvents(client: DavClientOptions, input: GetEventsInput)
     throw new Error(`"from" (${input.from}) must not be after "to" (${input.to})`);
   }
 
-  const allCalendars = await listCalendars(client);
-  let targetCalendars: readonly CalendarInfo[] = allCalendars;
-  if (input.calendarId !== undefined && input.calendarId.trim().length > 0) {
-    const matched = matchCalendar(allCalendars, input.calendarId);
-    if (!matched) {
-      const names = allCalendars.map((c) => `${c.name} (${c.id})`).join(", ");
-      throw new Error(`Calendar "${input.calendarId}" not found. Available: ${names}`);
-    }
-    targetCalendars = [matched];
-  }
+  const targetCalendars =
+    input.calendarId !== undefined && input.calendarId.trim().length > 0
+      ? [await requireCalendar(client, input.calendarId)]
+      : await listCalendars(client);
 
-  const reportXml = buildCalendarQueryXml(startStamp, endStamp, true);
+  const reportXml = `<?xml version="1.0" encoding="utf-8"?>
+<c:calendar-query xmlns:d="DAV:" xmlns:c="${CALDAV_NS}">
+  <d:prop>
+    <d:getetag/>
+    <c:calendar-data><c:expand start="${startStamp}" end="${endStamp}"/></c:calendar-data>
+  </d:prop>
+  <c:filter>
+    <c:comp-filter name="VCALENDAR">
+      <c:comp-filter name="VEVENT">
+        <c:time-range start="${startStamp}" end="${endStamp}"/>
+      </c:comp-filter>
+    </c:comp-filter>
+  </c:filter>
+</c:calendar-query>`;
+
   const perCalendar = await Promise.all(
     targetCalendars.map(async (cal) => {
-      const { baseUrl, responses } = await davReport(client, cal.href, "1", reportXml);
+      const { baseUrl, responses } = await davXml(client, "REPORT", cal.href, "1", reportXml);
       const events: CalendarEvent[] = [];
       for (const resp of responses) {
         if (resp.status < 200 || resp.status >= 300) continue;
@@ -170,13 +157,14 @@ export async function getEvents(client: DavClientOptions, input: GetEventsInput)
         if (!ics) continue;
         const etag = findPropText(resp.props, "getetag");
         const href = resolveDavUrl(baseUrl, resp.href);
-        const parsed = parseIcsEvents(ics, {
-          calendarId: cal.id,
-          calendarName: cal.name,
-          href,
-          ...(etag !== undefined ? { etag } : {}),
-        });
-        events.push(...parsed);
+        events.push(
+          ...parseIcsEvents(ics, {
+            calendarId: cal.id,
+            calendarName: cal.name,
+            href,
+            ...(etag !== undefined ? { etag } : {}),
+          }),
+        );
       }
       return events;
     }),
@@ -212,7 +200,7 @@ async function findEventResource(
   </c:filter>
 </c:calendar-query>`;
 
-  const { baseUrl, responses } = await davReport(client, calendar.href, "1", xml);
+  const { baseUrl, responses } = await davXml(client, "REPORT", calendar.href, "1", xml);
   for (const resp of responses) {
     if (resp.status < 200 || resp.status >= 300) continue;
     const ics = findPropText(resp.props, "calendar-data");
@@ -229,10 +217,7 @@ export async function getEvent(
   client: DavClientOptions,
   input: { readonly calendarId: string; readonly uid: string },
 ): Promise<CalendarEvent> {
-  const calendars = await listCalendars(client);
-  const calendar = matchCalendar(calendars, input.calendarId);
-  if (!calendar) throw new Error(`Calendar "${input.calendarId}" not found`);
-
+  const calendar = await requireCalendar(client, input.calendarId);
   const resource = await findEventResource(client, calendar, input.uid);
   const parsed = parseIcsEvents(resource.ics, {
     calendarId: calendar.id,
@@ -249,36 +234,24 @@ export interface CreateEventInput {
   readonly calendarId: string;
   readonly summary: string;
   readonly start: string;
-  readonly end?: string;
-  readonly allDay?: boolean;
-  readonly timeZone?: string;
-  readonly location?: string;
-  readonly description?: string;
-  readonly url?: string;
+  readonly end?: string | undefined;
+  readonly allDay?: boolean | undefined;
+  readonly timeZone?: string | undefined;
+  readonly location?: string | undefined;
+  readonly description?: string | undefined;
+  readonly url?: string | undefined;
 }
 
 export async function createEvent(
   client: DavClientOptions,
   input: CreateEventInput,
 ): Promise<{ readonly uid: string; readonly href: string; readonly calendarId: string; readonly calendarName: string; readonly etag?: string }> {
-  const calendars = await listCalendars(client);
-  const calendar = matchCalendar(calendars, input.calendarId);
-  if (!calendar) {
-    const names = calendars.map((c) => `${c.name} (${c.id})`).join(", ");
-    throw new Error(`Calendar "${input.calendarId}" not found. Available: ${names}`);
-  }
-
+  const calendar = await requireCalendar(client, input.calendarId);
   const uid = crypto.randomUUID().toUpperCase();
   const ics = buildIcsEvent({
+    ...input,
     uid,
-    summary: input.summary,
-    start: input.start,
-    ...(input.end !== undefined ? { end: input.end } : {}),
     allDay: input.allDay ?? false,
-    ...(input.timeZone !== undefined ? { timeZone: input.timeZone } : {}),
-    ...(input.location !== undefined ? { location: input.location } : {}),
-    ...(input.description !== undefined ? { description: input.description } : {}),
-    ...(input.url !== undefined ? { url: input.url } : {}),
   });
 
   const href = `${calendar.href}${encodeURIComponent(uid)}.ics`;
@@ -299,40 +272,18 @@ export async function createEvent(
   };
 }
 
-export interface UpdateEventInput {
+export interface UpdateEventInput extends PatchIcsEventInput {
   readonly calendarId: string;
   readonly uid: string;
-  readonly summary?: string;
-  readonly start?: string;
-  readonly end?: string;
-  readonly allDay?: boolean;
-  readonly timeZone?: string;
-  readonly location?: string;
-  readonly description?: string;
-  readonly status?: string;
-  readonly url?: string;
 }
 
 export async function updateEvent(
   client: DavClientOptions,
   input: UpdateEventInput,
 ): Promise<{ readonly uid: string; readonly href: string; readonly calendarId: string; readonly etag?: string }> {
-  const calendars = await listCalendars(client);
-  const calendar = matchCalendar(calendars, input.calendarId);
-  if (!calendar) throw new Error(`Calendar "${input.calendarId}" not found`);
-
+  const calendar = await requireCalendar(client, input.calendarId);
   const resource = await findEventResource(client, calendar, input.uid);
-  const updatedIcs = patchIcsEvent(resource.ics, {
-    ...(input.summary !== undefined ? { summary: input.summary } : {}),
-    ...(input.start !== undefined ? { start: input.start } : {}),
-    ...(input.end !== undefined ? { end: input.end } : {}),
-    ...(input.allDay !== undefined ? { allDay: input.allDay } : {}),
-    ...(input.timeZone !== undefined ? { timeZone: input.timeZone } : {}),
-    ...(input.location !== undefined ? { location: input.location } : {}),
-    ...(input.description !== undefined ? { description: input.description } : {}),
-    ...(input.status !== undefined ? { status: input.status } : {}),
-    ...(input.url !== undefined ? { url: input.url } : {}),
-  });
+  const updatedIcs = patchIcsEvent(resource.ics, input);
 
   const res = await davRequest(client, {
     method: "PUT",
@@ -354,10 +305,7 @@ export async function deleteEvent(
   client: DavClientOptions,
   input: { readonly calendarId: string; readonly uid: string },
 ): Promise<{ readonly deleted: true; readonly uid: string; readonly href: string }> {
-  const calendars = await listCalendars(client);
-  const calendar = matchCalendar(calendars, input.calendarId);
-  if (!calendar) throw new Error(`Calendar "${input.calendarId}" not found`);
-
+  const calendar = await requireCalendar(client, input.calendarId);
   const resource = await findEventResource(client, calendar, input.uid);
   await davRequest(client, {
     method: "DELETE",

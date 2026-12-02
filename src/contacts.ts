@@ -1,11 +1,12 @@
 import {
   CARDDAV_ROOT,
   DavHttpError,
-  davPropfind,
-  davReport,
   davRequest,
+  davXml,
   discoverHomeSetUrl,
   formatIfMatch,
+  lastPathSegment,
+  normalizeCollectionUrl,
   resolveDavUrl,
   type DavClientOptions,
 } from "./dav.ts";
@@ -14,10 +15,10 @@ import {
   matchesContactQuery,
   parseVcard,
   patchVcard,
+  type ContactFields,
   type ContactRecord,
-  type LabeledValue,
 } from "./vcard.ts";
-import { escapeXml, findChild, findProp, findPropText } from "./xml.ts";
+import { escapeXml, findChild, findProp, findPropText, type DavResponse } from "./xml.ts";
 
 const CARDDAV_NS = "urn:ietf:params:xml:ns:carddav";
 
@@ -53,19 +54,9 @@ const ALL_CONTACTS_REPORT = `<?xml version="1.0" encoding="utf-8"?>
 
 const MULTIGET_BATCH_SIZE = 100;
 
-function normalizeCollectionUrl(url: string): string {
-  return url.endsWith("/") ? url : `${url}/`;
-}
-
-function lastPathSegment(urlOrPath: string): string {
-  const clean = urlOrPath.replace(/\/+$/, "");
-  const idx = clean.lastIndexOf("/");
-  return idx === -1 ? clean : clean.slice(idx + 1);
-}
-
 export async function listAddressBooks(client: DavClientOptions): Promise<readonly AddressBookInfo[]> {
   const { homeSetUrl } = await discoverHomeSetUrl(client, CARDDAV_ROOT, "addressbook-home-set", CARDDAV_NS);
-  const { baseUrl, responses } = await davPropfind(client, homeSetUrl, "1", LIST_ADDRESSBOOKS_PROPFIND);
+  const { baseUrl, responses } = await davXml(client, "PROPFIND", homeSetUrl, "1", LIST_ADDRESSBOOKS_PROPFIND);
 
   const books: AddressBookInfo[] = [];
   for (const resp of responses) {
@@ -81,11 +72,25 @@ export async function listAddressBooks(client: DavClientOptions): Promise<readon
   return books;
 }
 
+function parseContactsFromResponses(baseUrl: string, responses: readonly DavResponse[]): ContactRecord[] {
+  const contacts: ContactRecord[] = [];
+  for (const resp of responses) {
+    if (resp.status < 200 || resp.status >= 300) continue;
+    const vcard = findPropText(resp.props, "address-data");
+    if (!vcard) continue;
+    const etag = findPropText(resp.props, "getetag");
+    const href = resolveDavUrl(baseUrl, resp.href);
+    const parsed = parseVcard(vcard, { href, etag });
+    if (parsed) contacts.push(parsed);
+  }
+  return contacts;
+}
+
 async function fetchContactsViaMultiget(
   client: DavClientOptions,
   bookHref: string,
 ): Promise<readonly ContactRecord[]> {
-  const { baseUrl, responses } = await davPropfind(client, bookHref, "1", LIST_VCARD_HREFS_PROPFIND);
+  const { baseUrl, responses } = await davXml(client, "PROPFIND", bookHref, "1", LIST_VCARD_HREFS_PROPFIND);
   const cardHrefs: string[] = [];
   for (const resp of responses) {
     if (resp.status < 200 || resp.status >= 300) continue;
@@ -108,16 +113,8 @@ async function fetchContactsViaMultiget(
   </d:prop>
   ${hrefTags}
 </card:addressbook-multiget>`;
-    const batchResult = await davReport(client, bookHref, "1", xml);
-    for (const resp of batchResult.responses) {
-      if (resp.status < 200 || resp.status >= 300) continue;
-      const vcard = findPropText(resp.props, "address-data");
-      if (!vcard) continue;
-      const etag = findPropText(resp.props, "getetag");
-      const href = resolveDavUrl(batchResult.baseUrl, resp.href);
-      const parsed = parseVcard(vcard, etag !== undefined ? { href, etag } : { href });
-      if (parsed) contacts.push(parsed);
-    }
+    const batchResult = await davXml(client, "REPORT", bookHref, "1", xml);
+    contacts.push(...parseContactsFromResponses(batchResult.baseUrl, batchResult.responses));
   }
   return contacts;
 }
@@ -127,17 +124,8 @@ async function fetchAllContactsInBook(
   bookHref: string,
 ): Promise<readonly ContactRecord[]> {
   try {
-    const { baseUrl, responses } = await davReport(client, bookHref, "1", ALL_CONTACTS_REPORT);
-    const contacts: ContactRecord[] = [];
-    for (const resp of responses) {
-      if (resp.status < 200 || resp.status >= 300) continue;
-      const vcard = findPropText(resp.props, "address-data");
-      if (!vcard) continue;
-      const etag = findPropText(resp.props, "getetag");
-      const href = resolveDavUrl(baseUrl, resp.href);
-      const parsed = parseVcard(vcard, etag !== undefined ? { href, etag } : { href });
-      if (parsed) contacts.push(parsed);
-    }
+    const { baseUrl, responses } = await davXml(client, "REPORT", bookHref, "1", ALL_CONTACTS_REPORT);
+    const contacts = parseContactsFromResponses(baseUrl, responses);
     if (contacts.length > 0) return contacts;
   } catch (err) {
     if (err instanceof DavHttpError && (err.status === 401 || err.status === 403)) throw err;
@@ -147,7 +135,7 @@ async function fetchAllContactsInBook(
 
 export async function listContacts(
   client: DavClientOptions,
-  input: { readonly query?: string; readonly limit?: number; readonly offset?: number },
+  input: { readonly query?: string | undefined; readonly limit?: number | undefined; readonly offset?: number | undefined },
 ): Promise<{ readonly contacts: readonly ContactRecord[]; readonly total: number; readonly hasMore: boolean }> {
   const books = await listAddressBooks(client);
   const perBook = await Promise.all(books.map((book) => fetchAllContactsInBook(client, book.href)));
@@ -195,7 +183,7 @@ async function findContactResource(
   </card:filter>
 </card:addressbook-query>`;
     try {
-      const { baseUrl, responses } = await davReport(client, book.href, "1", queryXml);
+      const { baseUrl, responses } = await davXml(client, "REPORT", book.href, "1", queryXml);
       for (const resp of responses) {
         if (resp.status < 200 || resp.status >= 300) continue;
         const vcard = findPropText(resp.props, "address-data");
@@ -225,29 +213,14 @@ async function findContactResource(
 
 export async function getContact(client: DavClientOptions, input: { readonly id: string }): Promise<ContactRecord> {
   const resource = await findContactResource(client, input.id);
-  const parsed = parseVcard(
-    resource.vcard,
-    resource.etag !== undefined ? { href: resource.href, etag: resource.etag } : { href: resource.href },
-  );
+  const parsed = parseVcard(resource.vcard, { href: resource.href, etag: resource.etag });
   if (!parsed) throw new Error(`Contact "${input.id}" could not be parsed`);
   return parsed;
 }
 
-export interface CreateContactInput {
-  readonly givenName?: string;
-  readonly familyName?: string;
-  readonly organization?: string;
-  readonly jobTitle?: string;
-  readonly birthday?: string;
-  readonly note?: string;
-  readonly phones?: readonly LabeledValue[];
-  readonly emails?: readonly LabeledValue[];
-  readonly urls?: readonly LabeledValue[];
-}
-
 export async function createContact(
   client: DavClientOptions,
-  input: CreateContactInput,
+  input: ContactFields,
 ): Promise<{ readonly id: string; readonly href: string; readonly etag?: string }> {
   const books = await listAddressBooks(client);
   const primary = books[0];
@@ -272,26 +245,12 @@ export async function createContact(
   };
 }
 
-export interface UpdateContactInput extends CreateContactInput {
-  readonly id: string;
-}
-
 export async function updateContact(
   client: DavClientOptions,
-  input: UpdateContactInput,
+  input: ContactFields & { readonly id: string },
 ): Promise<{ readonly id: string; readonly href: string; readonly etag?: string }> {
   const resource = await findContactResource(client, input.id);
-  const updatedVcard = patchVcard(resource.vcard, {
-    ...(input.givenName !== undefined ? { givenName: input.givenName } : {}),
-    ...(input.familyName !== undefined ? { familyName: input.familyName } : {}),
-    ...(input.organization !== undefined ? { organization: input.organization } : {}),
-    ...(input.jobTitle !== undefined ? { jobTitle: input.jobTitle } : {}),
-    ...(input.birthday !== undefined ? { birthday: input.birthday } : {}),
-    ...(input.note !== undefined ? { note: input.note } : {}),
-    ...(input.phones !== undefined ? { phones: input.phones } : {}),
-    ...(input.emails !== undefined ? { emails: input.emails } : {}),
-    ...(input.urls !== undefined ? { urls: input.urls } : {}),
-  });
+  const updatedVcard = patchVcard(resource.vcard, input);
 
   const res = await davRequest(client, {
     method: "PUT",

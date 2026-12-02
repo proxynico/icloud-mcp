@@ -1,7 +1,7 @@
 import { escapeIcsText, foldIcsLine, parsePropertyLine, unfoldLines, unescapeIcsText } from "./ics.ts";
 
 export interface LabeledValue {
-  readonly label?: string;
+  readonly label?: string | undefined;
   readonly value: string;
 }
 
@@ -32,6 +32,18 @@ export interface ContactRecord {
   readonly addresses: readonly PostalAddress[];
 }
 
+export interface ContactFields {
+  readonly givenName?: string | undefined;
+  readonly familyName?: string | undefined;
+  readonly organization?: string | undefined;
+  readonly jobTitle?: string | undefined;
+  readonly birthday?: string | undefined;
+  readonly note?: string | undefined;
+  readonly phones?: readonly LabeledValue[] | undefined;
+  readonly emails?: readonly LabeledValue[] | undefined;
+  readonly urls?: readonly LabeledValue[] | undefined;
+}
+
 function cleanAppleLabel(raw: string): string {
   return raw.replace(/^_\$!</, "").replace(/>!\$_$/, "").trim();
 }
@@ -46,9 +58,12 @@ function parseGroupedLine(line: string): {
   if (!parsed) return undefined;
   const dot = parsed.name.indexOf(".");
   if (dot === -1) return parsed;
-  const group = parsed.name.slice(0, dot);
-  const name = parsed.name.slice(dot + 1);
-  return { group, name, params: parsed.params, value: parsed.value };
+  return {
+    group: parsed.name.slice(0, dot),
+    name: parsed.name.slice(dot + 1),
+    params: parsed.params,
+    value: parsed.value,
+  };
 }
 
 function splitUnescaped(value: string, delimiter: string): string[] {
@@ -83,22 +98,19 @@ function resolveLabel(
   }
   const typeParam = params["TYPE"];
   if (!typeParam) return undefined;
-  const tokens = typeParam
+  return typeParam
     .split(",")
     .map((token) => token.trim().toLowerCase())
-    .filter((token) => token.length > 0 && token !== "internet" && token !== "pref" && token !== "voice");
-  return tokens[0];
+    .find((token) => token.length > 0 && token !== "internet" && token !== "pref" && token !== "voice");
 }
 
 export function parseVcard(
   raw: string,
-  context: { readonly href: string; readonly etag?: string },
+  context: { readonly href: string; readonly etag?: string | undefined },
 ): ContactRecord | undefined {
-  const lines = unfoldLines(raw);
-  const entries = lines
+  const entries = unfoldLines(raw)
     .map(parseGroupedLine)
     .filter((entry): entry is NonNullable<typeof entry> => entry !== undefined);
-
   if (entries.length === 0) return undefined;
 
   const groupLabels = new Map<string, string>();
@@ -139,11 +151,9 @@ export function parseVcard(
         if (giv) givenName = giv;
         break;
       }
-      case "NICKNAME": {
-        const val = unescapeIcsText(entry.value).trim();
-        if (val) nickname = val;
+      case "NICKNAME":
+        nickname = unescapeIcsText(entry.value).trim() || undefined;
         break;
-      }
       case "ORG": {
         const orgParts = splitUnescaped(entry.value, ";")
           .map((p) => p.trim())
@@ -151,21 +161,15 @@ export function parseVcard(
         if (orgParts.length > 0) organization = orgParts.join(" — ");
         break;
       }
-      case "TITLE": {
-        const val = unescapeIcsText(entry.value).trim();
-        if (val) jobTitle = val;
+      case "TITLE":
+        jobTitle = unescapeIcsText(entry.value).trim() || undefined;
         break;
-      }
-      case "BDAY": {
-        const val = entry.value.trim();
-        if (val) birthday = val;
+      case "BDAY":
+        birthday = entry.value.trim() || undefined;
         break;
-      }
-      case "NOTE": {
-        const val = unescapeIcsText(entry.value).trim();
-        if (val) note = val;
+      case "NOTE":
+        note = unescapeIcsText(entry.value).trim() || undefined;
         break;
-      }
       case "TEL": {
         const val = entry.value.trim();
         if (val) {
@@ -238,19 +242,6 @@ export function parseVcard(
   };
 }
 
-export interface ContactWriteInput {
-  readonly uid: string;
-  readonly givenName?: string;
-  readonly familyName?: string;
-  readonly organization?: string;
-  readonly jobTitle?: string;
-  readonly birthday?: string;
-  readonly note?: string;
-  readonly phones?: readonly LabeledValue[];
-  readonly emails?: readonly LabeledValue[];
-  readonly urls?: readonly LabeledValue[];
-}
-
 function typeParamSuffix(label: string | undefined, defaultType?: string): string {
   const clean = label?.trim().toUpperCase().replace(/[^A-Z0-9-]/g, "");
   if (clean && defaultType) return `;TYPE=${defaultType},${clean}`;
@@ -258,7 +249,27 @@ function typeParamSuffix(label: string | undefined, defaultType?: string): strin
   return defaultType ? `;TYPE=${defaultType}` : "";
 }
 
-export function buildVcard(input: ContactWriteInput): string {
+function appendContactFieldLines(lines: string[], fields: ContactFields): void {
+  const org = fields.organization?.trim();
+  if (org) lines.push(`ORG:${escapeIcsText(org)};`);
+  const title = fields.jobTitle?.trim();
+  if (title) lines.push(`TITLE:${escapeIcsText(title)}`);
+  const bday = fields.birthday?.trim();
+  if (bday) lines.push(`BDAY:${bday}`);
+  const note = fields.note?.trim();
+  if (note) lines.push(`NOTE:${escapeIcsText(note)}`);
+  for (const phone of fields.phones ?? []) {
+    lines.push(`TEL${typeParamSuffix(phone.label)}:${phone.value.trim()}`);
+  }
+  for (const email of fields.emails ?? []) {
+    lines.push(`EMAIL${typeParamSuffix(email.label, "INTERNET")}:${email.value.trim()}`);
+  }
+  for (const url of fields.urls ?? []) {
+    lines.push(`URL${typeParamSuffix(url.label)}:${escapeIcsText(url.value.trim())}`);
+  }
+}
+
+export function buildVcard(input: ContactFields & { readonly uid: string }): string {
   const fullName =
     [input.givenName?.trim(), input.familyName?.trim()].filter((s): s is string => Boolean(s)).join(" ") ||
     input.organization?.trim() ||
@@ -275,55 +286,18 @@ export function buildVcard(input: ContactWriteInput): string {
     `N:${escapeIcsText(input.familyName?.trim() ?? "")};${escapeIcsText(input.givenName?.trim() ?? "")};;;`,
     `FN:${escapeIcsText(fullName)}`,
   ];
-
-  if (input.organization !== undefined && input.organization.trim().length > 0) {
-    lines.push(`ORG:${escapeIcsText(input.organization.trim())};`);
-  }
-  if (input.jobTitle !== undefined && input.jobTitle.trim().length > 0) {
-    lines.push(`TITLE:${escapeIcsText(input.jobTitle.trim())}`);
-  }
-  if (input.birthday !== undefined && input.birthday.trim().length > 0) {
-    lines.push(`BDAY:${input.birthday.trim()}`);
-  }
-  if (input.note !== undefined && input.note.trim().length > 0) {
-    lines.push(`NOTE:${escapeIcsText(input.note.trim())}`);
-  }
-  for (const phone of input.phones ?? []) {
-    lines.push(`TEL${typeParamSuffix(phone.label)}:${phone.value.trim()}`);
-  }
-  for (const email of input.emails ?? []) {
-    lines.push(`EMAIL${typeParamSuffix(email.label, "INTERNET")}:${email.value.trim()}`);
-  }
-  for (const url of input.urls ?? []) {
-    lines.push(`URL${typeParamSuffix(url.label)}:${escapeIcsText(url.value.trim())}`);
-  }
+  appendContactFieldLines(lines, input);
   lines.push("END:VCARD");
   return `${lines.map(foldIcsLine).join("\r\n")}\r\n`;
 }
 
-export interface ContactPatchInput {
-  readonly givenName?: string;
-  readonly familyName?: string;
-  readonly organization?: string;
-  readonly jobTitle?: string;
-  readonly birthday?: string;
-  readonly note?: string;
-  readonly phones?: readonly LabeledValue[];
-  readonly emails?: readonly LabeledValue[];
-  readonly urls?: readonly LabeledValue[];
-}
-
-export function patchVcard(existingVcard: string, patch: ContactPatchInput): string {
+export function patchVcard(existingVcard: string, patch: ContactFields): string {
   const existing = parseVcard(existingVcard, { href: "" });
   if (!existing) throw new Error("Existing resource is not a valid vCard");
 
   const lines = unfoldLines(existingVcard);
   const endIdx = lines.findIndex((line) => line.toUpperCase() === "END:VCARD");
   if (endIdx === -1) throw new Error("Existing vCard is missing END:VCARD");
-
-  const nextGiven = patch.givenName !== undefined ? patch.givenName.trim() : (existing.givenName ?? "");
-  const nextFamily = patch.familyName !== undefined ? patch.familyName.trim() : (existing.familyName ?? "");
-  const nextOrg = patch.organization !== undefined ? patch.organization.trim() : (existing.organization ?? "");
 
   const dropNames = new Set<string>();
   const dropGroups = new Set<string>();
@@ -342,9 +316,7 @@ export function patchVcard(existingVcard: string, patch: ContactPatchInput): str
   const bodyLines = lines.slice(0, endIdx);
   for (const line of bodyLines) {
     const parsed = parseGroupedLine(line);
-    if (parsed?.group && dropNames.has(parsed.name)) {
-      dropGroups.add(parsed.group);
-    }
+    if (parsed?.group && dropNames.has(parsed.name)) dropGroups.add(parsed.group);
   }
 
   const kept = bodyLines.filter((line) => {
@@ -356,30 +328,15 @@ export function patchVcard(existingVcard: string, patch: ContactPatchInput): str
   });
 
   if (patch.givenName !== undefined || patch.familyName !== undefined) {
+    const nextGiven = patch.givenName !== undefined ? patch.givenName.trim() : (existing.givenName ?? "");
+    const nextFamily = patch.familyName !== undefined ? patch.familyName.trim() : (existing.familyName ?? "");
+    const nextOrg = patch.organization !== undefined ? patch.organization.trim() : (existing.organization ?? "");
     const fullName = [nextGiven, nextFamily].filter((s) => s.length > 0).join(" ") || nextOrg || existing.name;
     kept.push(`N:${escapeIcsText(nextFamily)};${escapeIcsText(nextGiven)};;;`);
     kept.push(`FN:${escapeIcsText(fullName)}`);
   }
-  if (patch.organization !== undefined && nextOrg.length > 0) kept.push(`ORG:${escapeIcsText(nextOrg)};`);
-  if (patch.jobTitle !== undefined && patch.jobTitle.trim().length > 0) {
-    kept.push(`TITLE:${escapeIcsText(patch.jobTitle.trim())}`);
-  }
-  if (patch.birthday !== undefined && patch.birthday.trim().length > 0) {
-    kept.push(`BDAY:${patch.birthday.trim()}`);
-  }
-  if (patch.note !== undefined && patch.note.trim().length > 0) {
-    kept.push(`NOTE:${escapeIcsText(patch.note.trim())}`);
-  }
-  for (const phone of patch.phones ?? []) {
-    kept.push(`TEL${typeParamSuffix(phone.label)}:${phone.value.trim()}`);
-  }
-  for (const email of patch.emails ?? []) {
-    kept.push(`EMAIL${typeParamSuffix(email.label, "INTERNET")}:${email.value.trim()}`);
-  }
-  for (const url of patch.urls ?? []) {
-    kept.push(`URL${typeParamSuffix(url.label)}:${escapeIcsText(url.value.trim())}`);
-  }
 
+  appendContactFieldLines(kept, patch);
   kept.push("END:VCARD");
   return `${kept.map(foldIcsLine).join("\r\n")}\r\n`;
 }
@@ -388,7 +345,10 @@ export function normalizeDigits(value: string): string {
   return value.replace(/\D+/g, "");
 }
 
-export function matchesContactQuery(contact: ContactRecord, query: string): { readonly matched: boolean; readonly nameMatch: boolean } {
+export function matchesContactQuery(
+  contact: ContactRecord,
+  query: string,
+): { readonly matched: boolean; readonly nameMatch: boolean } {
   const words = query
     .trim()
     .toLowerCase()
@@ -422,6 +382,5 @@ export function matchesContactQuery(contact: ContactRecord, query: string): { re
     if (!hitText && !hitPhone) return { matched: false, nameMatch: false };
   }
 
-  const nameMatch = words.every((word) => nameHaystack.includes(word));
-  return { matched: true, nameMatch };
+  return { matched: true, nameMatch: words.every((word) => nameHaystack.includes(word)) };
 }

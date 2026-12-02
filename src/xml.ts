@@ -56,9 +56,7 @@ function parseAttributes(raw: string): Record<string, string> {
   for (const match of raw.matchAll(attrPattern)) {
     const key = match[1];
     const val = match[2] ?? match[3] ?? "";
-    if (key) {
-      attrs[localName(key)] = decodeXmlEntities(val);
-    }
+    if (key) attrs[localName(key)] = decodeXmlEntities(val);
   }
   return attrs;
 }
@@ -67,7 +65,21 @@ interface MutableNode {
   readonly name: string;
   readonly attrs: Record<string, string>;
   readonly children: XmlNode[];
-  textParts: string[];
+  readonly textParts: string[];
+}
+
+function popToParent(stack: MutableNode[], roots: XmlNode[]): void {
+  const finished = stack.pop();
+  if (!finished) return;
+  const node: XmlNode = {
+    name: finished.name,
+    attrs: finished.attrs,
+    children: finished.children,
+    text: finished.textParts.join(""),
+  };
+  const parent = stack[stack.length - 1];
+  if (parent) parent.children.push(node);
+  else roots.push(node);
 }
 
 export function parseXml(xml: string): readonly XmlNode[] {
@@ -93,8 +105,7 @@ export function parseXml(xml: string): readonly XmlNode[] {
     if (xml.startsWith("<![CDATA[", lt)) {
       const end = xml.indexOf("]]>", lt + 9);
       const cdata = end === -1 ? xml.slice(lt + 9) : xml.slice(lt + 9, end);
-      const current = stack[stack.length - 1];
-      if (current) current.textParts.push(cdata);
+      stack[stack.length - 1]?.textParts.push(cdata);
       cursor = end === -1 ? xml.length : end + 3;
       continue;
     }
@@ -121,19 +132,7 @@ export function parseXml(xml: string): readonly XmlNode[] {
       const closingName = localName(tagContent.slice(1).trim());
       for (let i = stack.length - 1; i >= 0; i -= 1) {
         if (stack[i]?.name === closingName) {
-          while (stack.length > i) {
-            const finished = stack.pop();
-            if (!finished) break;
-            const node: XmlNode = {
-              name: finished.name,
-              attrs: finished.attrs,
-              children: finished.children,
-              text: finished.textParts.join(""),
-            };
-            const parent = stack[stack.length - 1];
-            if (parent) parent.children.push(node);
-            else roots.push(node);
-          }
+          while (stack.length > i) popToParent(stack, roots);
           break;
         }
       }
@@ -158,20 +157,7 @@ export function parseXml(xml: string): readonly XmlNode[] {
     }
   }
 
-  while (stack.length > 0) {
-    const finished = stack.pop();
-    if (!finished) break;
-    const node: XmlNode = {
-      name: finished.name,
-      attrs: finished.attrs,
-      children: finished.children,
-      text: finished.textParts.join(""),
-    };
-    const parent = stack[stack.length - 1];
-    if (parent) parent.children.push(node);
-    else roots.push(node);
-  }
-
+  while (stack.length > 0) popToParent(stack, roots);
   return roots;
 }
 

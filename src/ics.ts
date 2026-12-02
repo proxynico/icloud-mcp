@@ -342,13 +342,13 @@ export interface CreateIcsEventInput {
   readonly uid: string;
   readonly summary: string;
   readonly start: string;
-  readonly end?: string;
+  readonly end?: string | undefined;
   readonly allDay: boolean;
-  readonly timeZone?: string;
-  readonly location?: string;
-  readonly description?: string;
-  readonly url?: string;
-  readonly now?: Date;
+  readonly timeZone?: string | undefined;
+  readonly location?: string | undefined;
+  readonly description?: string | undefined;
+  readonly url?: string | undefined;
+  readonly now?: Date | undefined;
 }
 
 export function buildIcsEvent(input: CreateIcsEventInput): string {
@@ -381,16 +381,16 @@ export function buildIcsEvent(input: CreateIcsEventInput): string {
 }
 
 export interface PatchIcsEventInput {
-  readonly summary?: string;
-  readonly start?: string;
-  readonly end?: string;
-  readonly allDay?: boolean;
-  readonly timeZone?: string;
-  readonly location?: string;
-  readonly description?: string;
-  readonly status?: string;
-  readonly url?: string;
-  readonly now?: Date;
+  readonly summary?: string | undefined;
+  readonly start?: string | undefined;
+  readonly end?: string | undefined;
+  readonly allDay?: boolean | undefined;
+  readonly timeZone?: string | undefined;
+  readonly location?: string | undefined;
+  readonly description?: string | undefined;
+  readonly status?: string | undefined;
+  readonly url?: string | undefined;
+  readonly now?: Date | undefined;
 }
 
 export function patchIcsEvent(existingIcs: string, patch: PatchIcsEventInput): string {

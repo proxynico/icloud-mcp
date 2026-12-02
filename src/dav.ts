@@ -13,16 +13,16 @@ export type DavFetch = (input: string, init?: RequestInit) => Promise<DavFetchRe
 export interface DavClientOptions {
   readonly fetch: DavFetch;
   readonly authHeaders: Readonly<Record<string, string>>;
-  readonly signal?: AbortSignal;
+  readonly signal?: AbortSignal | undefined;
 }
 
 export interface DavRequestOptions {
   readonly method: "GET" | "PUT" | "DELETE" | "PROPFIND" | "REPORT";
   readonly url: string;
-  readonly depth?: "0" | "1";
-  readonly contentType?: string;
-  readonly body?: string;
-  readonly extraHeaders?: Readonly<Record<string, string>>;
+  readonly depth?: "0" | "1" | undefined;
+  readonly contentType?: string | undefined;
+  readonly body?: string | undefined;
+  readonly extraHeaders?: Readonly<Record<string, string>> | undefined;
 }
 
 export class DavHttpError extends Error {
@@ -60,6 +60,16 @@ export function resolveDavUrl(baseUrl: string, href: string): string {
     throw new DavHttpError(400, resolved, "Refused URL outside *.icloud.com");
   }
   return resolved;
+}
+
+export function normalizeCollectionUrl(url: string): string {
+  return url.endsWith("/") ? url : `${url}/`;
+}
+
+export function lastPathSegment(urlOrPath: string): string {
+  const clean = urlOrPath.replace(/\/+$/, "");
+  const idx = clean.lastIndexOf("/");
+  return idx === -1 ? clean : clean.slice(idx + 1);
 }
 
 export function formatIfMatch(etag: string): string {
@@ -134,30 +144,15 @@ export async function davRequest(
   throw new DavHttpError(508, currentUrl, "Too many redirects from iCloud");
 }
 
-export async function davPropfind(
+export async function davXml(
   client: DavClientOptions,
+  method: "PROPFIND" | "REPORT",
   url: string,
   depth: "0" | "1",
   xmlBody: string,
 ): Promise<{ readonly baseUrl: string; readonly responses: readonly DavResponse[] }> {
   const res = await davRequest(client, {
-    method: "PROPFIND",
-    url,
-    depth,
-    contentType: "application/xml; charset=utf-8",
-    body: xmlBody,
-  });
-  return { baseUrl: res.url, responses: parseMultistatus(res.body) };
-}
-
-export async function davReport(
-  client: DavClientOptions,
-  url: string,
-  depth: "0" | "1",
-  xmlBody: string,
-): Promise<{ readonly baseUrl: string; readonly responses: readonly DavResponse[] }> {
-  const res = await davRequest(client, {
-    method: "REPORT",
+    method,
     url,
     depth,
     contentType: "application/xml; charset=utf-8",
@@ -182,32 +177,29 @@ function extractNestedHref(responses: readonly DavResponse[], propName: string):
   return undefined;
 }
 
-export async function discoverPrincipalUrl(client: DavClientOptions, rootUrl: string): Promise<string> {
-  const { baseUrl, responses } = await davPropfind(client, rootUrl, "0", PRINCIPAL_PROPFIND);
-  const href = extractNestedHref(responses, "current-user-principal");
-  if (!href) {
-    throw new DavHttpError(502, baseUrl, "iCloud did not return current-user-principal");
-  }
-  return resolveDavUrl(baseUrl, href);
-}
-
 export async function discoverHomeSetUrl(
   client: DavClientOptions,
   rootUrl: string,
   homeSetProp: "calendar-home-set" | "addressbook-home-set",
   namespaceUri: string,
 ): Promise<{ readonly principalUrl: string; readonly homeSetUrl: string }> {
-  const principalUrl = await discoverPrincipalUrl(client, rootUrl);
+  const principalRes = await davXml(client, "PROPFIND", rootUrl, "0", PRINCIPAL_PROPFIND);
+  const principalHref = extractNestedHref(principalRes.responses, "current-user-principal");
+  if (!principalHref) {
+    throw new DavHttpError(502, principalRes.baseUrl, "iCloud did not return current-user-principal");
+  }
+  const principalUrl = resolveDavUrl(principalRes.baseUrl, principalHref);
+
   const xml = `<?xml version="1.0" encoding="utf-8"?>
 <d:propfind xmlns:d="DAV:" xmlns:x="${namespaceUri}">
   <d:prop>
     <x:${homeSetProp}/>
   </d:prop>
 </d:propfind>`;
-  const { baseUrl, responses } = await davPropfind(client, principalUrl, "0", xml);
-  const href = extractNestedHref(responses, homeSetProp);
-  if (!href) {
-    throw new DavHttpError(502, baseUrl, `iCloud did not return ${homeSetProp}`);
+  const homeRes = await davXml(client, "PROPFIND", principalUrl, "0", xml);
+  const homeHref = extractNestedHref(homeRes.responses, homeSetProp);
+  if (!homeHref) {
+    throw new DavHttpError(502, homeRes.baseUrl, `iCloud did not return ${homeSetProp}`);
   }
-  return { principalUrl, homeSetUrl: resolveDavUrl(baseUrl, href) };
+  return { principalUrl, homeSetUrl: resolveDavUrl(homeRes.baseUrl, homeHref) };
 }
