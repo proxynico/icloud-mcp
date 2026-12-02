@@ -34,7 +34,8 @@ No macOS Calendar/Contacts permission prompts, no local AppleScript helpers, and
 ```bash
 git clone https://github.com/proxynico/icloud-mcp.git
 cd icloud-mcp
-executor apps create --slug icloud --name iCloud --files .
+executor apps create --name "iCloud" --files .
+executor apps deploy --app <app-id> --files .
 ```
 
 To deploy updates later:
