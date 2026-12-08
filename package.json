@@ -1,7 +1,7 @@
 {
   "name": "icloud-mcp",
   "version": "0.1.0",
-  "description": "Executor app for iCloud Calendar (CalDAV) and Contacts (CardDAV)",
+  "description": "Executor app for iCloud Calendar, Contacts and read-only Mail",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -11,7 +11,7 @@
   "scripts": {
     "check": "bun run typecheck && bun run test",
     "typecheck": "bunx tsc --noEmit",
-    "test": "bun test --bail --coverage"
+    "test": "bun test --bail --coverage && python3 -IB tests/mail_bridge.py"
   },
   "dependencies": {
     "apps": "0.0.1-beta.148"
