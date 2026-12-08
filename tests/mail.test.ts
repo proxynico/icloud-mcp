@@ -7,6 +7,7 @@ test("mail tools use the configured service and surface its errors", async () =>
   const client = { signal, fetch: async (url: string | URL | Request, init?: RequestInit) => {
     const request = new Request(url, init);
     calls.push(request);
+    if (calls.length === 6) return new Response("Unavailable", { status: 503, statusText: "Offline" });
     if (calls.length === 4) return new Response(null, { status: 307, headers: { Location: "https://example.test/" } });
     if (calls.length === 3) return Response.json({ error: "Message no longer in folder" }, { status: 404 });
     return Response.json({ ok: true });
@@ -32,4 +33,5 @@ test("mail tools use the configured service and surface its errors", async () =>
   await notes.request(client, [account], "search", { query: "receipt" });
   expect(calls.at(-1)?.url).toBe(`https://${notes.host}/api/notes`);
   expect(await calls.at(-1)?.json()).toEqual({ action: "search", input: { query: "receipt" } });
+  await expect(notes.request(client, [account], "read", { id: "later" })).rejects.toThrow("Offline");
 });

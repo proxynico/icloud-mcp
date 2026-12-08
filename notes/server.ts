@@ -24,9 +24,10 @@ function parseOperation(body: unknown): Operation | undefined {
   return { action: "search", input: { query, after, limit } };
 }
 
-async function readNotes(accountId: string, operation: Operation, signal: AbortSignal): Promise<Record<string, unknown>> {
-  const reader = fileURLToPath(new URL("reader.js", import.meta.url));
-  const child = Bun.spawn(["/usr/bin/osascript", "-l", "JavaScript", reader], {
+const appleReader = ["/usr/bin/osascript", "-l", "JavaScript", fileURLToPath(new URL("reader.js", import.meta.url))];
+
+async function readNotes(command: string[], accountId: string, operation: Operation, signal: AbortSignal): Promise<Record<string, unknown>> {
+  const child = Bun.spawn(command, {
     stdin: new Blob([JSON.stringify({ accountId, ...operation })]), stdout: "pipe", stderr: "ignore", signal,
   });
   const [status, output] = await Promise.all([child.exited, new Response(child.stdout).text()]);
@@ -36,7 +37,7 @@ async function readNotes(accountId: string, operation: Operation, signal: AbortS
   return { ...data };
 }
 
-export function serveNotes(authDigest: string, accountId: string, port: number, run = readNotes) {
+export function serveNotes(authDigest: string, accountId: string, port: number, command = appleReader) {
   if (!/^[0-9a-f]{64}$/.test(authDigest) || !accountId) throw new Error("Set a dedicated Notes token and iCloud account ID");
   const expected = Buffer.from(authDigest, "hex");
   let active = 0;
@@ -51,7 +52,7 @@ export function serveNotes(authDigest: string, accountId: string, port: number, 
       if (active >= 2) return json({ error: "Notes is busy. Try again." }, 503);
       active++;
       try {
-        const result = await run(accountId, operation, AbortSignal.any([req.signal, AbortSignal.timeout(35000)]));
+        const result = await readNotes(command, accountId, operation, AbortSignal.any([req.signal, AbortSignal.timeout(35000)]));
         return result["notFound"] === true ? json({ error: "Note unavailable" }, 404) : json(result);
       } catch {
         return json({ error: "Cannot read Notes on the Mac. Check iCloud sync and Automation permission." }, 503);
