@@ -1,5 +1,4 @@
 import { timingSafeEqual } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 type Operation =
@@ -64,7 +63,7 @@ export function serveNotes(token: string, accountId: string, port: number, run =
 }
 
 if (import.meta.main) {
-  const [tokenFile, accountId] = Bun.argv.slice(2);
-  if (!tokenFile || !accountId) throw new Error("Usage: bun server.ts TOKEN_FILE ACCOUNT_ID");
-  serveNotes(readFileSync(tokenFile, "utf8").trim(), accountId, 3189);
+  const accountId = Bun.argv[2];
+  if (!accountId) throw new Error("Usage: bun server.ts ICLOUD_ACCOUNT_ID");
+  serveNotes(process.env["NOTES_SERVICE_TOKEN"] ?? "", accountId, 3189);
 }
