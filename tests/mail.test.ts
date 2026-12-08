@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { MAIL_HOST, mailRequest } from "../src/mail.ts";
+import { mail, notes } from "../src/service.ts";
 
 test("mail tools use the configured service and surface its errors", async () => {
   const calls: Request[] = [];
@@ -13,20 +13,23 @@ test("mail tools use the configured service and surface its errors", async () =>
   } };
   const account = { headers: () => ({ Authorization: "Bearer demo" }) };
   for (const accounts of [[], [account, account]]) {
-    await expect(mailRequest(client, accounts, "search", {})).rejects.toThrow("Connect one");
+    await expect(mail.request(client, accounts, "search", {})).rejects.toThrow("Connect one");
   }
   expect(calls).toHaveLength(0);
   for (const action of ["search", "read"] as const) {
     const input = action === "search" ? { from: "shop" } : { id: "message" };
-    expect(await mailRequest(client, [account], action, input)).toEqual({ ok: true });
+    expect(await mail.request(client, [account], action, input)).toEqual({ ok: true });
     const request = calls.at(-1);
-    expect(request?.url).toBe(`https://${MAIL_HOST}/api/mail`);
+    expect(request?.url).toBe(`https://${mail.host}/api/mail`);
     expect(request?.method).toBe("POST");
     expect(request?.redirect).toBe("manual");
     expect(request?.headers.get("Authorization")).toBe("Bearer demo");
     expect(await request?.json()).toEqual({ action, input });
   }
-  await expect(mailRequest(client, [account], "read", { id: "moved" })).rejects.toThrow("Message no longer in folder");
-  await expect(mailRequest(client, [account], "read", { id: "redirect" })).rejects.toThrow("Mail service redirected");
+  await expect(mail.request(client, [account], "read", { id: "moved" })).rejects.toThrow("Message no longer in folder");
+  await expect(mail.request(client, [account], "read", { id: "redirect" })).rejects.toThrow("Mail service redirected");
   expect(calls).toHaveLength(4);
+  await notes.request(client, [account], "search", { query: "receipt" });
+  expect(calls.at(-1)?.url).toBe(`https://${notes.host}/api/notes`);
+  expect(await calls.at(-1)?.json()).toEqual({ action: "search", input: { query: "receipt" } });
 });
