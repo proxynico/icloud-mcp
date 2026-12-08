@@ -4,7 +4,7 @@
 
 <h1 align="center">icloud-mcp</h1>
 
-<p align="center"><b>Use iCloud Calendar, Contacts and read-only Mail from Executor.</b></p>
+<p align="center"><b>Use iCloud Calendar, Contacts, Mail and Notes from Executor.</b></p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
@@ -12,17 +12,18 @@
   <a href="https://modelcontextprotocol.io/"><img src="https://img.shields.io/badge/MCP-server-55B8FF" alt="MCP server"></a>
 </p>
 
-Agents with access to this [Executor](https://executor.sh) app can manage your iCloud calendars and contacts. Connect the optional Mail service to let them search and read your email.
+Agents with access to this [Executor](https://executor.sh) app can manage your iCloud calendars and contacts. Connect Mail or Notes to let them search and read your messages or notes.
 
 ## Why this one
 
-- **No Mac needed.** It talks to iCloud's CalDAV and CardDAV servers directly, so there are no macOS permission prompts, no AppleScript helpers and no Raycast subscription.
+- **Direct Calendar and Contacts access.** Both connect to iCloud over HTTPS.
 - **Edits keep what they don't touch.** An update changes only the fields you pass. Alarms, photos and addresses stay as they were.
 - **No lost edits.** An update or delete sends the item's ETag, so iCloud refuses it when someone changed the item in the meantime.
 - **You approve every change.** Each create, update and delete waits for your approval in Executor.
 
 ## Try asking
 
+- "Find my packing list in Apple Notes and read it to me."
 - "Find the shipping confirmation from last week and read me the delivery date."
 - "What's on my calendar next week?"
 - "Move Friday's dentist appointment to 3pm."
@@ -43,13 +44,24 @@ Agents with access to this [Executor](https://executor.sh) app can manage your i
 
 3. In Executor's dashboard, connect your Apple ID and the app-specific password to the `icloud` app.
 
-To deploy an update later, run `executor apps deploy --app <app-id> --files .` again.
+For updates with Notes connected, use the deployment command under **Connect Notes**.
 
 ### Connect Mail
 
 1. Deploy the `bridge/` directory as its own Vercel project. Set three sensitive Production environment variables on that project before the production deploy. `MAIL_USERNAME` is your iCloud Mail login. `MAIL_PASSWORD` is a separate Apple app-specific password. `MAIL_SERVICE_TOKEN` is a long random token you generate for Executor.
-2. Set `MAIL_HOST` in `src/mail.ts` to the exact production hostname you control. Deploy the Executor app again.
+2. Set the Mail hostname in `src/service.ts` to the exact production hostname you control. Deploy the Executor app again.
 3. Connect the **iCloud Mail search service** account in Executor with `MAIL_SERVICE_TOKEN`. Every agent allowed to use the two Mail tools can now read messages in this mailbox.
+
+### Connect Notes
+
+Executor Cloud sends requests to a signed-in Mac with iCloud Notes sync enabled. Agents can search titles and note text and read an unlocked note. The Mac must be online.
+
+1. Store a separate random token of at least 32 characters in the `credential` field of the 1Password item `Agent Automation / iCloud Notes service - Executor`.
+2. On the Mac, run `python3 notes/install-mac.py`. The installer uses `~/bin/op` and `/opt/homebrew/bin/bun`. Click **Allow** when macOS asks to let Bun control Notes. The helper starts at login and listens only on `127.0.0.1:3189`.
+3. Give the helper a dedicated HTTPS address. On a Mac with Tailscale Funnel enabled and port 8443 unused, run `tailscale funnel --bg --https=8443 http://127.0.0.1:3189`.
+4. Run `notes/deploy-cloud.sh <app-id> <hostname:port>` with the hostname and port of that address. The script deploys the current Git commit and limits the Notes token to that host. In the app’s Accounts tab, connect **iCloud Notes search service** with the token from step 1.
+
+Run the installer again after a helper update. To close this Funnel, run `tailscale funnel --https=8443 off`.
 
 ## Tools
 
@@ -68,8 +80,10 @@ To deploy an update later, run `executor apps deploy --app <app-id> --files .` a
 | Contacts | `delete` | Deletes a contact by UID. Needs approval |
 | Mail | `search` | Finds messages by sender, subject, text, received dates, folder or unread status. Pass `nextCursor` with the same filters until it returns `null` to search every folder |
 | Mail | `read` | Opens a message by its search result ID and preserves its unread status. Returns text or HTML and flags truncated bodies |
+| Notes | `search` | Finds unlocked iCloud notes by title or text. A result includes its ID, folder and last edit date. Pass `nextAfter` with the same search for the next page |
+| Notes | `read` | Reads a note’s text by ID. Pass `nextOffset` for the rest of a long note |
 
-Use `tools.icloud.calendar`, `tools.icloud.contacts` and `tools.icloud.mail` in Executor.
+Use `tools.icloud.calendar`, `tools.icloud.contacts`, `tools.icloud.mail` and `tools.icloud.notes` in Executor.
 
 ## How it works
 

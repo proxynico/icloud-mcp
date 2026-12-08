@@ -1,7 +1,7 @@
 {
   "name": "icloud-mcp",
   "version": "0.1.0",
-  "description": "Executor app for iCloud Calendar, Contacts and read-only Mail",
+  "description": "Executor app for iCloud Calendar, Contacts, and read-only Mail and Notes",
   "private": true,
   "type": "module",
   "license": "MIT",
