@@ -28,7 +28,7 @@ class Mailbox(socketserver.StreamRequestHandler):
             if cmd == b'CAPABILITY':
                 self.wfile.write(b'* CAPABILITY IMAP4rev1\r\n')
             elif cmd == b'LIST':
-                self.wfile.write(b'* LIST (\\Noselect) "/" Parent\r\n* LIST () "/" "Projects &- Bills"\r\n* LIST () "/" "INBOX"\r\n')
+                self.wfile.write(b'* LIST (\\Noselect) "/" Parent\r\n* LIST () "/" "Projects &- Bills"\r\n* LIST () "/" {5}\r\nINBOX\r\n')
             elif cmd == b'EXAMINE':
                 folder = arg
                 self.wfile.write(f'* 2 EXISTS\r\n* OK [UIDVALIDITY {self.server.version}] valid\r\n'.encode())

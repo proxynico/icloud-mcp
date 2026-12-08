@@ -38,7 +38,7 @@ def quoted(value):
 def folders(client):
     result = {}
     for row in checked(client.list()):
-        if row is None or row == b')':
+        if not row or row == b')':
             continue
         meta, literal = row if isinstance(row, tuple) else (row, None)
         match = re.fullmatch(rb'\(([^)]*)\) (?:"(?:\\.|[^"])*"|NIL) (.+)', meta)
