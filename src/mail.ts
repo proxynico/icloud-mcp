@@ -25,9 +25,10 @@ export async function mailRequest(
     method: "POST",
     headers: { ...accounts[0].headers(), "Content-Type": "application/json" },
     body: JSON.stringify({ action, input }),
-    redirect: "error",
+    redirect: "manual",
     signal: ctx.signal,
   });
+  if (response.status >= 300 && response.status < 400) throw new Error("Mail service redirected the request.");
   const data: unknown = await response.json();
   if (!response.ok) {
     const detail = data && typeof data === "object" && "error" in data && typeof data.error === "string" ? data.error : response.statusText;
