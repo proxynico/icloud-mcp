@@ -1,4 +1,5 @@
 """Install the Notes helper in the signed-in macOS user's session."""
+import hashlib
 import os
 from pathlib import Path
 import plistlib
@@ -20,14 +21,18 @@ op = home / 'bin/op'
 bun = Path('/opt/homebrew/bin/bun')
 if not op.is_file() or not bun.is_file():
     raise SystemExit('This installer requires ~/bin/op and /opt/homebrew/bin/bun')
+token = subprocess.check_output([op, 'read', '--no-newline', 'op://Agent Automation/iCloud Notes service - Executor/credential'])
+if len(token) < 32:
+    raise SystemExit('Expected a dedicated random Notes token of at least 32 characters')
+digest = hashlib.sha256(b'Bearer ' + token).hexdigest()
 program.mkdir(mode=0o700, parents=True, exist_ok=True)
 for name in ['server.ts', 'reader.js']:
     shutil.copyfile(Path(__file__).with_name(name), program / name)
 plist.parent.mkdir(parents=True, exist_ok=True)
 config = {
     'Label': label, 'RunAtLoad': True, 'KeepAlive': True, 'ThrottleInterval': 30,
-    'ProgramArguments': [str(op), 'run', '--', str(bun), str(program / 'server.ts'), account],
-    'EnvironmentVariables': {'NOTES_SERVICE_TOKEN': 'op://Agent Automation/iCloud Notes service - Executor/credential'},
+    'ProgramArguments': [str(bun), str(program / 'server.ts'), account],
+    'EnvironmentVariables': {'NOTES_AUTH_DIGEST': digest},
 }
 plist.write_bytes(plistlib.dumps(config))
 if subprocess.run(['launchctl', 'print', domain + '/' + label], capture_output=True).returncode == 0:

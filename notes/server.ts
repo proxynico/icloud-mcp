@@ -1,4 +1,4 @@
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 type Operation =
@@ -36,16 +36,16 @@ async function readNotes(accountId: string, operation: Operation, signal: AbortS
   return { ...data };
 }
 
-export function serveNotes(token: string, accountId: string, port: number, run = readNotes) {
-  if (token.length < 32 || !accountId) throw new Error("Set a dedicated Notes token and iCloud account ID");
-  const expected = Buffer.from(`Bearer ${token}`);
+export function serveNotes(authDigest: string, accountId: string, port: number, run = readNotes) {
+  if (!/^[0-9a-f]{64}$/.test(authDigest) || !accountId) throw new Error("Set a dedicated Notes token and iCloud account ID");
+  const expected = Buffer.from(authDigest, "hex");
   let active = 0;
   const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "private, no-store" } });
   return Bun.serve({ hostname: "127.0.0.1", port, maxRequestBodySize: 8192, idleTimeout: 50,
     async fetch(req) {
       if (new URL(req.url).pathname !== "/api/notes" || req.method !== "POST") return json({ error: "Not found" }, 404);
-      const header = Buffer.from(req.headers.get("Authorization") ?? "");
-      if (header.length !== expected.length || !timingSafeEqual(header, expected)) return json({ error: "Unauthorized" }, 401);
+      const supplied = createHash("sha256").update(req.headers.get("Authorization") ?? "").digest();
+      if (!timingSafeEqual(supplied, expected)) return json({ error: "Unauthorized" }, 401);
       const operation = parseOperation(await req.json().catch(() => null));
       if (!operation) return json({ error: "Invalid Notes request" }, 400);
       if (active >= 2) return json({ error: "Notes is busy. Try again." }, 503);
@@ -65,5 +65,5 @@ export function serveNotes(token: string, accountId: string, port: number, run =
 if (import.meta.main) {
   const accountId = Bun.argv[2];
   if (!accountId) throw new Error("Usage: bun server.ts ICLOUD_ACCOUNT_ID");
-  serveNotes(process.env["NOTES_SERVICE_TOKEN"] ?? "", accountId, 3189);
+  serveNotes(process.env["NOTES_AUTH_DIGEST"] ?? "", accountId, 3189);
 }
