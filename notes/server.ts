@@ -67,4 +67,7 @@ if (import.meta.main) {
   const accountId = Bun.argv[2];
   if (!accountId) throw new Error("Usage: bun server.ts ICLOUD_ACCOUNT_ID");
   serveNotes(process.env["NOTES_AUTH_DIGEST"] ?? "", accountId, 3189);
+  // Keep the macOS consent prompt available independently of a short-lived Cloud request.
+  const authorization = 'with timeout of 3600 seconds\ntell application id "com.apple.Notes" to count accounts\nend timeout';
+  Bun.spawn(["/usr/bin/osascript", "-e", authorization], { stdout: "ignore", stderr: "ignore" });
 }
