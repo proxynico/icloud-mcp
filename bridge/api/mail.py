@@ -136,7 +136,8 @@ def matching_uids(client, common, literals, before_uid):
             key, client.literal = term
             suffix = [key]
         rows = checked(client.uid('SEARCH', 'CHARSET', 'UTF-8', *(args + suffix or ['ALL'])))
-        found = {int(uid) for uid in rows[0].split()}
+        # iCloud omits the SEARCH line when nothing matches.
+        found = {int(uid) for uid in (rows[0] or b'').split()}
         result = found if result is None else result & found
         if not result:
             break

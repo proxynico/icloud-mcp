@@ -41,7 +41,10 @@ class Mailbox(socketserver.StreamRequestHandler):
                 ids = [3, 5] if folder == b'"INBOX"' else [8]
                 if end := re.search(rb'UID 1:(\d+)', arg):
                     ids = [i for i in ids if i <= int(end[1])]
-                self.wfile.write(b'* SEARCH ' + b' '.join(str(i).encode() for i in ids) + b'\r\n')
+                if b'TEXT "nothing"' in arg:
+                    ids = []
+                if ids:
+                    self.wfile.write(b'* SEARCH ' + b' '.join(str(i).encode() for i in ids) + b'\r\n')
             elif cmd == b'UID' and arg.startswith(b'FETCH '):
                 uids, fields = arg.split(b' ', 2)[1:]
                 for uid in uids.split(b','):
@@ -109,6 +112,7 @@ class MailJourney(unittest.TestCase):
             self.assertEqual(third['messages'][0]['folder'], 'Projects & Bills')
             self.assertIsNone(third['nextCursor'])
             self.assertEqual(request('search', {'folder': 'Projects & Bills'})['messages'], third['messages'])
+            self.assertEqual(request('search', {'text': 'nothing'}), {'messages': [], 'nextCursor': None})
             self.assertIn('Résumé'.encode(), imap.literals)
             searches = [arg for cmd, arg in imap.calls if cmd == b'UID' and arg.startswith(b'SEARCH ')]
             self.assertIn(b'FROM "Reader \\"R\\""', searches[0])
