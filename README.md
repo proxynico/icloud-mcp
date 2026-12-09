@@ -58,10 +58,10 @@ Executor Cloud sends requests to a signed-in Mac with iCloud Notes sync enabled.
 
 1. Store a separate random token of at least 32 characters in the `credential` field of the 1Password item `Agent Automation / iCloud Notes service - Executor`.
 2. On the Mac, run `python3 notes/install-mac.py`. The installer uses `~/bin/op` and `/opt/homebrew/bin/bun`. Click **Allow** when macOS asks to let Bun control Notes. The helper starts at login and listens only on `127.0.0.1:3189`.
-3. Give the helper a dedicated HTTPS address. On a Mac with Tailscale Funnel enabled and port 8443 unused, run `tailscale funnel --bg --https=8443 http://127.0.0.1:3189`.
+3. Give the helper an HTTPS address. Funnel opens only ports 443, 8443 and 10000, so when the port already serves something, give the helper only its path: `tailscale funnel --bg --https=8443 --set-path /api/notes http://127.0.0.1:3189/api/notes`. On a port nothing else uses, `tailscale funnel --bg --https=8443 http://127.0.0.1:3189` works too.
 4. Run `notes/deploy-cloud.sh <app-id> <hostname:port>` with the hostname and port of that address. The script deploys the current Git commit and limits the Notes token to that host. In the app’s Accounts tab, connect **iCloud Notes search service** with the token from step 1.
 
-Run the installer again after a helper update. To close this Funnel, run `tailscale funnel --https=8443 off`.
+Run the installer again after a helper update. To close it, run `tailscale funnel --https=8443 --set-path /api/notes off`, or `tailscale funnel --https=8443 off` when the helper has the whole port.
 
 ## Tools
 
