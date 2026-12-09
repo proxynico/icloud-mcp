@@ -33,7 +33,7 @@ import {
   updateContact,
 } from "./src/contacts.ts";
 import { CALDAV_ROOT, DavHttpError, discoverHomeSetUrl, type DavClientOptions } from "./src/dav.ts";
-import { mail, notes } from "./src/service.ts";
+import { mail } from "./src/service.ts";
 
 const CALDAV_NS = "urn:ietf:params:xml:ns:caldav";
 
@@ -82,7 +82,7 @@ const icloud = defineProvider({
 
 const requirements = {
   app: {
-    accounts: { icloud, mailService: mail.provider.many(), notesService: notes.provider.many() },
+    accounts: { icloud, mailService: mail.provider.many() },
   },
 };
 
@@ -282,35 +282,16 @@ const mailRouter = router<AppQueryContext, AppMutationContext>({
   }, (ctx, input) => mail.request(ctx, ctx.app.accounts.mailService, "read", input)),
 });
 
-const notesRouter = router<AppQueryContext, AppMutationContext>({
-  search: query({
-    description: "Find unlocked iCloud notes by words in the title or text. Omit query to list notes. Continue with nextAfter and the same query until null.",
-    input: object({
-      query: string({ description: "Text to find in the title or note." }).optional(),
-      after: string({ description: "nextAfter from the previous page." }).optional(),
-      limit: number({ description: "Maximum notes per page, 1–25 (default 10)." }).optional(),
-    }),
-  }, (ctx, input) => notes.request(ctx, ctx.app.accounts.notesService, "search", input)),
-  read: query({
-    description: "Read the text of an unlocked iCloud note. For long notes, continue with nextOffset until null.",
-    input: object({
-      id: string({ minLength: 1, description: "Note ID from notes.search." }),
-      offset: number({ description: "nextOffset from a previous read." }).optional(),
-    }),
-  }, (ctx, input) => notes.request(ctx, ctx.app.accounts.notesService, "read", input)),
-});
-
 export default defineApp(requirements, {
   tools: router(
     {
       calendar: calendarRouter,
       contacts: contactsRouter,
       mail: mailRouter,
-      notes: notesRouter,
     },
     {
       title: "iCloud",
-      description: "iCloud Calendar, Contacts, and read-only Mail and Notes.",
+      description: "iCloud Calendar, Contacts, and read-only Mail.",
     },
   ),
 });
